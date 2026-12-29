@@ -123,6 +123,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .ico.races::after  { background: linear-gradient(#ffe066, #e08a00); }
 .ico.bank::after   { background: linear-gradient(#6cf29a, #1c9950); }
 .ico.msgs::after   { background: linear-gradient(#b48cff, #5a2fc4); }
+.ico.saves::after  { background: linear-gradient(#5fd9d0, #17696f); }
+.ico.me::after     { background: linear-gradient(#ff9ac0, #b8326a); }
 .ico { position: relative; isolation: isolate; }
 .ico .dot { position: absolute; top: -7px; right: -7px; min-width: 22px; height: 22px; border-radius: 11px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 6px; font-style: normal; }
 
@@ -309,3 +311,20 @@ button { font: inherit; color: inherit; cursor: pointer; }
   color: #f4f4f4; text-shadow: 2px 0 rgba(255,40,40,0.6), -2px 0 rgba(40,140,255,0.6), 0 0 3px #000; letter-spacing: 1px; opacity: 0.85; }
 .vhs-osd b { display: block; }
 #phone-wrap:not([hidden]) ~ #vhs .vhs-osd { display: none; }
+
+/* Character creator: your driver on a stage that stays in view while the options scroll under it. */
+.me .app-head { position: static; margin-bottom: 0; }
+.me-stage { position: sticky; top: 0; z-index: 3; height: clamp(230px, 44vh, 400px); margin: 0 -12px 12px; border-bottom: 2px solid var(--accent); background: #0a1638; }
+.me-stage canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+.me-random { position: absolute; right: 10px; bottom: 10px; min-height: 40px; }
+.me-tip { position: absolute; left: 12px; bottom: 12px; font-size: 12px; font-weight: 700; font-style: italic; color: var(--muted); pointer-events: none; }
+.me .tabs button { min-height: 40px; }
+.me-card h3:first-child { margin-top: 0; }
+.me-card .swatches { gap: 10px; margin: 8px 0 12px; }
+.me-card .swatch { width: 40px; height: 40px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { min-height: 40px; padding: 6px 13px; border: 1px solid #2c3c6c; border-radius: var(--radius); background: #050b22; font-size: 14px; font-weight: 700; }
+.chip.on { background: var(--chrome-gold); color: #1a1400; border-color: #6b5000; }
+
+/* Backup code box (16px text keeps iPhones from zooming in on it). */
+.code-box { width: 100%; margin-top: 4px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: #050b22; color: var(--text); font: 16px/1.4 ui-monospace, monospace; resize: vertical; user-select: text; -webkit-user-select: text; }

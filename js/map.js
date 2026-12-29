@@ -13,6 +13,7 @@ export const HOME = {
   driveway: { x: 248, y: 406, w: 164, h: 96 },
   lane: { x: 294, w: 72, y0: 496, y1: 690 },           // gravel lane from driveway to the road
   firepit: { x: 548, y: 530, r: 18 },
+  driver: { x: 448, y: 492, scale: 2 },                // where you stand (larger than life, to read from up here)
   woodpile: { x: 652, y: 292, w: 26, h: 84 },
   // The road itself comes from js/road.js (the touge); the lane meets it at (330, 675).
 };

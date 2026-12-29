@@ -2,7 +2,7 @@
 // between the cabin map, the phone, and driving.
 import { COMPONENTS, UPGRADES, RACES, DIFFICULTIES, INSPECTION_COST, PROBLEM_THRESHOLD, PAINT_COST, PAINT_COLORS, WHEEL_COLORS, HOTLAP_RECORD_BONUS } from './data.js';
 import {
-  state, load, save, resetGame, refreshListings, addLog, carName, modelOf, carValue,
+  state, load, save, persist, canSave, resetGame, refreshListings, addLog, carName, modelOf, carValue,
   repairCost, upgradeCost, repair, performance, factorySpecs, canRun, applyWear, activeCar,
   spend, earn, nextDay, money, clamp, uid,
 } from './state.js';
@@ -12,6 +12,11 @@ import { createHomeView } from './homeview.js';
 import { mountTurntable, unmountTurntable } from './turntable.js';
 import { U, COURSES } from './road.js';
 import { unlockAudio } from './audio.js';
+import { makeCode, readCode, loadCode, startCloud, cloud } from './savedata.js';
+import {
+  GENDERS, SKINS, HAIR_COLORS, HAIRCUTS, TOPS, BOTTOMS, CLOTH_COLORS, DEFAULT_LOOK, isFull, cleanLook, validChoice, randomLook,
+  mountCharacterStage, unmountCharacterStage, characterStage,
+} from './character.js';
 
 const screen = document.getElementById('screen');
 const modalEl = document.getElementById('modal');
@@ -123,7 +128,7 @@ function renderHome() {
   }
   const apps = [
     ['market', '🚗', 'Marketplace'], ['parts', '🔧', 'Parts Shop'], ['garage', '🏠', 'Garage'], ['races', '🏔️', 'Touge'],
-    ['bank', '💵', 'Bank'], ['msgs', '💬', 'Messages'],
+    ['bank', '💵', 'Bank'], ['msgs', '💬', 'Messages'], ['me', '🧑', 'Driver'], ['saves', '💾', 'Save'],
   ];
   return `<div class="home">
     <div class="clock">${time}</div>
@@ -325,7 +330,73 @@ function renderMsgs() {
   return `<div class="app">${header('Messages')}${msgs.map(([from, m]) => `<div class="msg-bubble"><small>${from}</small>${esc(m)}</div>`).join('')}</div>`;
 }
 
-const RENDER = { home: renderHome, market: renderMarket, parts: renderParts, garage: renderGarage, races: renderRaces, bank: renderBank, msgs: renderMsgs };
+// ---------- your driver (character creator) ----------
+
+const ME_TABS = [['body', 'Body'], ['hair', 'Hair'], ['clothes', 'Clothes']];
+function meControls() {
+  const look = state.character, tab = ui.meTab || 'body';
+  const chips = (field, list) => `<div class="chips">${list.map(([v, n]) => `<button class="chip ${look[field] === v ? 'on' : ''}" data-action="look" data-arg="${field}|${v}" aria-pressed="${look[field] === v}">${n}</button>`).join('')}</div>`;
+  const dots = (field, list) => `<div class="swatches">${list.map(([n, c]) => `<button class="swatch ${look[field] === c ? 'on' : ''}" style="background:${c}" data-action="look" data-arg="${field}|${c}" aria-label="${n}" aria-pressed="${look[field] === c}" title="${n}"></button>`).join('')}</div>`;
+  const body = tab === 'body'
+    ? `<h3>Gender</h3>${chips('gender', GENDERS)}<h3>Skin color</h3>${dots('skin', SKINS.map((c, i) => [`Skin tone ${i + 1}`, c]))}`
+    : tab === 'hair'
+      ? `<h3>Haircut</h3>${chips('haircut', HAIRCUTS)}<h3>Hair color</h3>${dots('hairColor', HAIR_COLORS)}`
+      : `<h3>Top</h3>${chips('top', TOPS.map((t) => [t.id, t.name]))}${dots('topColor', CLOTH_COLORS)}
+        ${isFull(look) ? '' : `<h3>Bottoms</h3>${chips('bottom', BOTTOMS)}${dots('bottomColor', CLOTH_COLORS)}`}
+        <h3>Shoes</h3>${dots('shoeColor', CLOTH_COLORS)}`;
+  return `<div class="tabs">${ME_TABS.map(([id, n]) => `<button class="${tab === id ? 'on' : ''}" data-action="metab" data-arg="${id}">${n}</button>`).join('')}</div>
+    <div class="card me-card">${body}</div>`;
+}
+
+function renderMe() {
+  const head = ui.creating
+    ? '<div class="app-head"><h1>Create your driver</h1></div>'
+    : header('Driver');
+  return `<div class="app me">${head}
+    <div class="me-stage"><canvas data-me-stage aria-label="Your driver. Drag to turn them around"></canvas>
+      <button class="btn small-btn me-random" data-action="randomlook">🎲 Random</button><span class="me-tip">Drag to turn</span></div>
+    <div data-me-controls>${meControls()}</div>
+    <button class="btn primary block" data-action="medone">${ui.creating ? "Let's go" : 'Done'}</button></div>`;
+}
+
+// Changing the look only swaps the controls and the 3D model, so the stage never reloads.
+function updateMe() {
+  screen.querySelector('[data-me-controls]').innerHTML = meControls();
+  characterStage()?.set(state.character);
+  characterStage()?.focus(ui.meTab === 'hair' ? 'head' : 'body');
+}
+
+function createDriver() {
+  ui.creating = true; ui.meTab = 'body';
+  openPhone('me');
+}
+
+// ---------- save data ----------
+
+function saveStatus() {
+  if (!canSave() && cloud.status !== 'on') return ['bad', 'Not saving', 'This browser is blocking saves, which happens in private browsing. Copy a backup code before you leave, or open the game in a normal tab.'];
+  if (cloud.status === 'on') return ['good', 'Saved to your account', 'Every change saves on its own, here and to your Claude account, so you can carry on from another device.'];
+  if (cloud.status === 'error') return ['warn', 'Saved on this device', "Your account's copy can't be reached right now. The game keeps trying."];
+  return ['good', 'Saved on this device', "Every change saves on its own. It's kept in this browser, so clearing its data, or not playing for a while on iPhone, can erase it. A backup code keeps you safe."];
+}
+
+function renderSaves() {
+  const [cls, title, text] = saveStatus();
+  const when = state.savedAt ? new Date(state.savedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'just now';
+  return `<div class="app">${header('Save')}
+    <div class="card"><h2 style="color:var(--${cls})">${title}</h2><div class="small muted">Last change: ${when}</div>
+      <div class="notes">${text}</div>
+      <div class="small">Day ${state.day} · ${money(state.money)} · ${state.cars.length} car${state.cars.length === 1 ? '' : 's'} · ${state.stats.wins} win${state.stats.wins === 1 ? '' : 's'}</div>
+      <div class="small muted" style="margin-top:6px">Quitting in the middle of a race or drive doesn't count it. You start back at the cabin.</div></div>
+    <div class="card"><h3 style="margin-top:0">Backup code</h3><div class="small muted">Your whole game as text. Paste it in a note, or send it to yourself to play on another phone.</div>
+      <div class="btns"><button class="btn primary" data-action="copycode">Copy backup code</button></div></div>
+    <div class="card"><h3 style="margin-top:0">Load a backup</h3>
+      <textarea class="code-box" data-code rows="3" placeholder="Paste a backup code" aria-label="Backup code" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      <div class="btns"><button class="btn" data-action="loadcode">Load this game</button></div></div>
+  </div>`;
+}
+
+const RENDER = { saves: renderSaves, me: renderMe, home: renderHome, market: renderMarket, parts: renderParts, garage: renderGarage, races: renderRaces, bank: renderBank, msgs: renderMsgs };
 
 function render() {
   const scroll = screen.scrollTop;
@@ -337,6 +408,8 @@ function render() {
   document.querySelector('[data-sb-money]').style.color = state.money < 0 ? 'var(--bad)' : '';
   const tt = screen.querySelector('[data-turntable]');
   if (tt && !phoneWrap.hidden && activeCar()) mountTurntable(tt, activeCar()); else unmountTurntable();
+  const ms = screen.querySelector('[data-me-stage]');
+  if (ms && !phoneWrap.hidden) { mountCharacterStage(ms, state.character); characterStage().focus(ui.meTab === 'hair' ? 'head' : 'body'); } else unmountCharacterStage();
   renderMapHud();
 }
 
@@ -350,7 +423,7 @@ function renderMapHud() {
     ? 'No car yet. Pull out your phone and check the Marketplace.'
     : state.inventory.length
       ? 'Parts are waiting in your trunk. Tap a car to install them.'
-      : 'Tap Select to get in and drive · tap a car to work on it';
+      : 'Tap Select to get in and drive · tap a car to work on it · tap yourself to change your look';
 }
 
 // ---------- phone + map ----------
@@ -364,11 +437,15 @@ function openPhone(app) {
 
 function closePhone() {
   phoneWrap.hidden = true;
+  if (ui.app === 'me') ui.app = 'home';
+  ui.creating = false;
   unmountTurntable();
+  unmountCharacterStage();
   renderMapHud();
 }
 
 function onMapTap(hit) {
+  if (hit.type === 'driver') return openPhone('me');
   if (hit.type === 'spot') return openPhone('market');
   if (hit.type === 'car') {
     state.activeCarId = hit.carId; // tapping a car pulls it into the tent as your ride
@@ -382,6 +459,7 @@ const map = createHomeView({
   overlay: document.getElementById('world'),
   getCars: () => state.cars,
   getActiveId: () => state.activeCarId,
+  getLook: () => state.character,
   onTap: onMapTap,
   onSelect: selectAndDrive,
   buttonsEl: document.getElementById('map-buttons'),
@@ -389,6 +467,7 @@ const map = createHomeView({
 window.__kmap = map; // debug/testing hook
 
 function go(app) {
+  ui.creating = false;
   ui.app = app;
   if (app === 'market') ui.tab = ui.tab || 'buy';
   screen.scrollTop = 0;
@@ -403,6 +482,34 @@ const ACTIONS = {
   closephone: () => closePhone(),
   open: (arg) => go(arg),
   tab: (arg) => { ui.tab = arg; render(); },
+
+  copycode: async () => {
+    const code = makeCode();
+    try { await navigator.clipboard.writeText(code); toast('Backup code copied.'); } catch {
+      const box = screen.querySelector('[data-code]');
+      box.value = code; box.focus(); box.select();
+      toast("Couldn't copy it for you. Copy it from the box.");
+    }
+  },
+  loadcode: async () => {
+    const text = screen.querySelector('[data-code]').value, s = readCode(text);
+    if (!s) return toast(text.trim() ? "That code isn't complete or isn't from this game." : 'Paste a backup code first.');
+    if (!(await confirmBox(`<h2>Load this game?</h2><p>Day ${s.day}, ${money(s.money)}, ${s.cars.length} car${s.cars.length === 1 ? '' : 's'}.</p><p>It replaces your current game: day ${state.day}, ${money(state.money)}, ${state.cars.length} car${state.cars.length === 1 ? '' : 's'}.</p>`, 'Load it'))) return;
+    loadCode(text);
+    toast('Game loaded.');
+    go('home');
+  },
+
+  // Character creator (changing your look is free).
+  metab: (arg) => { ui.meTab = arg; updateMe(); },
+  look: (arg) => {
+    const [field, value] = arg.split('|');
+    if (!validChoice(field, value)) return;
+    state.character = { ...state.character, [field]: value };
+    save(); updateMe();
+  },
+  randomlook: () => { state.character = randomLook(); save(); updateMe(); },
+  medone: () => closePhone(),
 
   inspect: (id) => {
     const l = state.listings.find((x) => x.id === id);
@@ -533,7 +640,9 @@ const ACTIONS = {
   reset: async () => {
     if (!(await confirmBox('<h2>Start over?</h2><p>This wipes your save.</p>', 'Wipe it'))) return;
     resetGame();
-    go('home');
+    state.character = { ...DEFAULT_LOOK };
+    save();
+    createDriver();
   },
 };
 
@@ -727,12 +836,25 @@ async function finishRace(car, ev, res) {
 
 // ---------- boot ----------
 
-if (!load()) {
-  refreshListings();
-  save();
-}
+if (!load()) refreshListings();
+// Everyone meets the creator once: new players, and older saves from before there was a driver.
+const firstLook = !state.character;
+state.character = cleanLook(state.character);
+persist(false);
 render();
 map.start();
+if (firstLook) createDriver();
+if (!canSave()) toast("This browser isn't keeping saves. See Save on your phone.");
+navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear the save when space runs low
+startCloud({
+  canSwap: () => document.getElementById('race').hidden && modalEl.hidden,
+  onSwap: () => {
+    state.character = cleanLook(state.character);
+    if (ui.creating) closePhone(); else if (!screen.querySelector('[data-code]')?.value) render();
+    renderMapHud();
+    toast('Picked up your saved game.');
+  },
+});
 // VHS tape counter in the camcorder overlay.
 {
   const t0 = window.performance.now(), tc = document.querySelector('[data-tc]');

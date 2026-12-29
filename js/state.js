@@ -18,6 +18,8 @@ export const carName = (car) => `${car.year} ${modelOf(car).name}`;
 
 export function newState() {
   return {
+    gameId: uid(), // which playthrough this is
+    savedAt: 0,    // when it last changed
     money: START_MONEY,
     day: 1,
     cars: [],
@@ -26,30 +28,63 @@ export function newState() {
     inventory: [], // parts bought but not yet installed: { id, carId, kind: 'repair'|'mod', target, price }
     log: [],
     stats: { races: 0, wins: 0, earned: 0, spent: 0 },
+    character: null, // your driver's look (see js/character.js); null until the creator has been shown
     records: {}, // best times per race+difficulty, e.g. { 'pass:hard': 118.4 }
   };
 }
 
 export let state = newState();
 
-export function save() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch (e) { /* storage unavailable */ }
+// Every action saves right away. Two copies are kept: the save itself, and the last one that loaded
+// fine, in case the main one is ever damaged.
+const BACKUP_KEY = 'kansei-runners-save-backup', BROKEN_KEY = 'kansei-runners-save-broken';
+let fresh = false, saveOk = true;
+const listeners = [];
+export const onSaved = (fn) => { listeners.push(fn); };
+export const canSave = () => saveOk;     // false when this browser won't keep anything
+export const wasFresh = () => fresh;     // true when this visit began without a save
+export const adoptState = (s) => { state = Object.assign(newState(), s); fresh = false; };
+
+// Writes the save. played: something happened in the game, so this is now the newest version of it.
+export function persist(played) {
+  if (played) state.savedAt = Math.max(Date.now(), (state.savedAt || 0) + 1);
+  const json = JSON.stringify(state);
+  try {
+    localStorage.setItem(SAVE_KEY, json);
+    saveOk = localStorage.getItem(SAVE_KEY) === json;
+  } catch (e) { saveOk = false; }
+  if (played) for (const fn of listeners) fn();
+}
+export const save = () => persist(true);
+
+function readSave(key) {
+  const raw = localStorage.getItem(key);
+  if (!raw) return null;
+  try {
+    const s = Object.assign(newState(), JSON.parse(raw));
+    if (!Array.isArray(s.cars) || !Array.isArray(s.listings) || !Number.isFinite(s.money)) throw new Error('damaged save');
+    // Older saves had made-up car names; swap them for the closest real car.
+    const OLD = { volvo242: 'mb190e', camra: 'mb190e', accordo: 'mb190e', civix: 'e30', roadstar: 'e30', kaze86: 'e30', s13: 's180sx', fc: 'supra', s14: 's180sx', wrx: 'r32', evo: 'r32', supremo: 'supra' };
+    for (const car of s.cars) if (!MODELS.some((m) => m.id === car.modelId)) car.modelId = OLD[car.modelId] || 'e30';
+    return s;
+  } catch (e) {
+    try { localStorage.setItem(BROKEN_KEY, raw); } catch (e2) { /* full */ }
+    return null;
+  }
 }
 
 export function load() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
-    if (raw) {
-      state = Object.assign(newState(), JSON.parse(raw));
-      // Older saves had made-up car names; swap them for the closest real car.
-      const OLD = { volvo242: 'mb190e', camra: 'mb190e', accordo: 'mb190e', civix: 'e30', roadstar: 'e30', kaze86: 'e30', s13: 's180sx', fc: 'supra', s14: 's180sx', wrx: 'r32', evo: 'r32', supremo: 'supra' };
-      const fix = (car) => { if (!MODELS.some((m) => m.id === car.modelId)) car.modelId = OLD[car.modelId] || 'e30'; };
-      state.cars.forEach(fix);
-      if (state.listings.some((l) => !MODELS.some((m) => m.id === l.car.modelId))) refreshListings();
+    const s = readSave(SAVE_KEY) || readSave(BACKUP_KEY);
+    if (s) {
+      state = s;
+      if (!s.listings.length || s.listings.some((l) => !MODELS.some((m) => m.id === l.car?.modelId))) refreshListings();
+      try { localStorage.setItem(BACKUP_KEY, JSON.stringify(state)); } catch (e) { /* full */ }
       return true;
     }
-  } catch (e) { /* ignore corrupt save */ }
+  } catch (e) { /* storage blocked */ }
   state = newState();
+  fresh = true;
   return false;
 }
 

@@ -4,12 +4,13 @@ import * as THREE from '../lib/three.module.min.js';
 import { getRetro } from './ps1.js';
 import { getWorld, makeCarMesh } from './world3d.js';
 import { HOME_NET, ROAD, U } from './road.js';
+import { makeCharacter } from './character.js';
 import { HOME, PARKING, PARK_HEADING, parkingAssignments } from './map.js';
 
 const TRAFFIC_COLORS = ['#c8ccd2', '#8c1c13', '#1d3557', '#e9c46a', '#2a9d8f', '#222222'];
 const TRAFFIC_MODELS = ['p964t', 'mb190e', 'e30', 'supra', 's180sx', 'r32', 'civic'];
 
-export function createHomeView({ canvas, overlay, getCars, getActiveId, onTap, onSelect, buttonsEl }) {
+export function createHomeView({ canvas, overlay, getCars, getActiveId, getLook, onTap, onSelect, buttonsEl }) {
   const retro = getRetro(canvas);
   const world = getWorld(HOME_NET);
   const scene = world.scene;
@@ -47,6 +48,24 @@ export function createHomeView({ canvas, overlay, getCars, getActiveId, onTap, o
       return m.group;
     });
     return spots;
+  }
+
+  // Your driver, standing in the yard between the driveway and the fire pit (rebuilt when the look changes).
+  let me = null, meKey = '';
+  function syncDriver() {
+    const look = getLook?.();
+    const key = look ? JSON.stringify(look) : '';
+    if (key !== meKey) {
+      meKey = key; me?.dispose(); me = look ? makeCharacter(look) : null;
+      if (me) {
+        me.group.position.set(HOME.driver.x * U, 0, HOME.driver.y * U);
+        // Leaned back towards the overhead camera, so you see a person and not just the top of a head.
+        me.group.rotation.set(-0.95, 0, 0);
+        me.group.scale.multiplyScalar(HOME.driver.scale);
+      }
+    }
+    if (me && !me.group.parent) scene.add(me.group);
+    me?.update(time);
   }
 
   // Occasional traffic on the road out front.
@@ -103,6 +122,10 @@ export function createHomeView({ canvas, overlay, getCars, getActiveId, onTap, o
       const p = toScreen(spot.x * U, 0.6, spot.y * U);
       if (Math.hypot(p.x - x, p.y - y) < 34) { onTap(car ? { type: 'car', carId: car.id, index } : { type: 'spot', index }); return; }
     }
+    if (me) {
+      const p = toScreen(HOME.driver.x * U, 1.2, HOME.driver.y * U);
+      if (Math.hypot(p.x - x, p.y - y) < 32) { onTap({ type: 'driver' }); return; }
+    }
     const cb = HOME.cabin;
     const a = toScreen(cb.x * U, 3, cb.y * U), b = toScreen((cb.x + cb.w) * U, 3, (cb.y + cb.h + 40) * U);
     if (x > Math.min(a.x, b.x) && x < Math.max(a.x, b.x) && y > Math.min(a.y, b.y) && y < Math.max(a.y, b.y)) onTap({ type: 'cabin' });
@@ -117,6 +140,7 @@ export function createHomeView({ canvas, overlay, getCars, getActiveId, onTap, o
     const dist = camera.position.distanceTo(center);
     scene.fog.near = dist * 1.4; scene.fog.far = dist * 4;
     const spots = syncParked();
+    syncDriver();
     updateTraffic(dt);
     if (world.fire) world.fire.light.intensity = 26 + Math.sin(time * 13) * 6 + Math.sin(time * 7.7) * 4;
     world.follow(camera);
@@ -132,6 +156,7 @@ export function createHomeView({ canvas, overlay, getCars, getActiveId, onTap, o
     stop() {
       running = false; cancelAnimationFrame(raf);
       for (const p of parked) scene.remove(p);
+      me?.group.removeFromParent(); // you're in the car
       for (const t of traffic) scene.remove(t.mesh);
       traffic.length = 0;
       if (buttonsEl) buttonsEl.innerHTML = '';
